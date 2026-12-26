@@ -6,14 +6,16 @@ from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
 import json
+import math
 from pathlib import Path
+import sys
 import threading
 import time
 import unittest
 from unittest.mock import patch
 
 from local_ai_manager.cli import main, render_share_report
-from local_ai_manager.hardware import HardwareInfo
+from local_ai_manager.hardware import HardwareInfo, _run_read_only
 from local_ai_manager.ollama import (
     MAX_RESPONSE_BYTES,
     InventoryResult,
@@ -133,7 +135,8 @@ class _SlowHandler(BaseHTTPRequestHandler):
 class LoopbackValidationTests(unittest.TestCase):
     def test_accepts_loopback_http(self) -> None:
         self.assertEqual(validate_loopback_base_url("http://127.0.0.1:11434"), "http://127.0.0.1:11434")
-        self.assertEqual(validate_loopback_base_url("http://localhost:11434/"), "http://localhost:11434")
+        # Literal localhost normalizes to numeric IPv4 loopback to avoid DNS/hosts hijacking.
+        self.assertEqual(validate_loopback_base_url("http://localhost:11434/"), "http://127.0.0.1:11434")
         self.assertEqual(validate_loopback_base_url("http://[::1]:11434"), "http://[::1]:11434")
 
     def test_rejects_external_https_creds_query_and_paths(self) -> None:
@@ -193,6 +196,11 @@ class ParserAndRecommendTests(unittest.TestCase):
         r_unk = compute_recommendation(None, None)
         self.assertEqual(r_unk.tier, "unavailable")
         self.assertEqual(r_unk.storage_status, "unavailable")
+
+        for bad_val in (math.nan, math.inf, -math.inf, -1.0, 0.0):
+            rec = compute_recommendation(bad_val, bad_val)
+            self.assertEqual(rec.tier, "unavailable", repr(bad_val))
+            self.assertEqual(rec.storage_status, "unavailable" if bad_val != 0.0 else "low_under_10gib", repr(bad_val))
 
 
 class LoopbackClientAndCLITests(unittest.TestCase):
@@ -266,6 +274,53 @@ class LoopbackClientAndCLITests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("Tier: constrained_8gb", out)
         self.assertIn("Storage status: low_under_10gib", out)
+
+        for flag, bad in (
+            ("--ram-gib", "nan"),
+            ("--ram-gib", "inf"),
+            ("--ram-gib", "-inf"),
+            ("--ram-gib", "-8"),
+            ("--ram-gib", "0"),
+            ("--storage-gib", "nan"),
+            ("--storage-gib", "inf"),
+            ("--storage-gib", "-1"),
+        ):
+            bad_code, _, bad_err = _invoke("recommend", f"{flag}={bad}")
+            self.assertEqual(bad_code, 2, f"{flag}={bad}")
+            self.assertIn("finite", bad_err.lower())
+
+    def test_share_report_final_boundary_blocks_adversarial_inputs(self) -> None:
+        adv_hw = HardwareInfo(
+            os_name="macOS\nINJECTED=1",
+            os_version="/Users/PRIVATE_USER/secret",
+            architecture="MY_HOSTNAME.local",
+            physical_memory_bytes=None,
+            storage_total_bytes=None,
+            storage_available_bytes=None,
+            ollama_binary_present=False,
+        )
+        # Adversarial server status & version containing UUID/newline/path.
+        adv_server = ServerStatus(status="ERROR_UUID_DEAD-BEEF\nleak", version="1.0\nSECRET")
+        adv_inv = InventoryResult(status="bad_status\nleak", models=())
+        adv_run = RunningResult(status="ok", models=(RunningModel(name="PRIVATE_NAME", size_bytes=None, size_vram_bytes=None),))
+        out = render_share_report(adv_hw, adv_server, adv_inv, adv_run)
+        self.assertIn("os_name: unknown", out)
+        self.assertIn("os_version: unavailable", out)
+        self.assertIn("architecture: unavailable", out)
+        self.assertIn("ollama_server_status: unavailable", out)
+        self.assertIn("ollama_version: unavailable", out)
+        self.assertIn("installed_model_count: unavailable", out)
+        self.assertIn("running_models_vram_gib: unavailable", out)
+        for sentinel in ("INJECTED=1", "PRIVATE_USER", "MY_HOSTNAME", "DEAD-BEEF", "SECRET", "PRIVATE_NAME"):
+            self.assertNotIn(sentinel, out)
+        for token in ("nan", "inf"):
+            self.assertNotIn(f": {token}", out.lower())
+
+    def test_run_read_only_caps_stdout(self) -> None:
+        result = _run_read_only([sys.executable, "-c", "print('A' * 100)"], timeout=2.0, max_bytes=32)
+        self.assertIsNone(result)
+        ok_res = _run_read_only([sys.executable, "-c", "print('15.2.1')"], timeout=2.0, max_bytes=32)
+        self.assertEqual(ok_res, "15.2.1")
 
     def test_doctor_with_unavailable_hw_still_succeeds(self) -> None:
         hw = HardwareInfo("macOS", None, None, None, None, None, False)

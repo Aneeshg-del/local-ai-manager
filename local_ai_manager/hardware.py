@@ -47,22 +47,38 @@ class HardwareInfo:
         return round(self.storage_available_bytes / (1024 ** 3), 1)
 
 
-def _run_read_only(cmd: list[str], timeout: float = 3.0) -> str | None:
+def _run_read_only(cmd: list[str], timeout: float = 3.0, max_bytes: int = 4096) -> str | None:
+    """Run a fixed read-only native command with bounded timeout and stdout capture."""
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            text=True,
-            timeout=timeout,
-            check=False,
         )
-    except (OSError, subprocess.SubprocessError):
+    except OSError:
         return None
-    if proc.returncode != 0:
+    try:
+        out = proc.stdout.read(max_bytes + 1) if proc.stdout is not None else b""
+        if len(out) > max_bytes:
+            proc.kill()
+            proc.wait()
+            return None
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
         return None
-    value = proc.stdout.strip().splitlines()
-    return value[0].strip() if value else None
+    except OSError:
+        proc.kill()
+        proc.wait()
+        return None
+    finally:
+        if proc.stdout is not None:
+            proc.stdout.close()
+    if proc.returncode != 0 or len(out) > max_bytes:
+        return None
+    lines = out.decode("utf-8", errors="ignore").strip().splitlines()
+    return lines[0].strip() if lines else None
 
 
 def detect_ollama_binary() -> bool:

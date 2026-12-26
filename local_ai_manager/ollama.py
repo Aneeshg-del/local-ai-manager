@@ -96,7 +96,13 @@ def validate_loopback_base_url(base_url: str) -> str:
         port = 11434
     if not (1 <= port <= 65535):
         raise OllamaClientError("non_loopback_url", "Port must be between 1 and 65535.")
-    display_host = f"[{host}]" if ":" in host else host
+    # Normalize literal 'localhost' to numeric IPv4 loopback to avoid DNS/hosts hijacking.
+    if host == "localhost":
+        display_host = "127.0.0.1"
+    elif ":" in host:
+        display_host = f"[{host}]"
+    else:
+        display_host = host
     return f"http://{display_host}:{port}"
 
 

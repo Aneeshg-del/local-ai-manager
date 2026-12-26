@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 
 @dataclass(frozen=True)
@@ -20,20 +21,28 @@ _CAVEAT = (
 )
 
 
+def _valid_finite(value: object, *, allow_zero: bool) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if not math.isfinite(value):
+        return False
+    return value >= 0 if allow_zero else value > 0
+
+
 def compute_recommendation(
     ram_gib: float | None,
     storage_available_gib: float | None,
 ) -> Recommendation:
-    if storage_available_gib is None:
+    if not _valid_finite(storage_available_gib, allow_zero=True):
         storage_status = "unavailable"
-    elif storage_available_gib < 10.0:
+    elif storage_available_gib < 10.0:  # type: ignore[operator]
         storage_status = "low_under_10gib"
-    elif storage_available_gib < 25.0:
+    elif storage_available_gib < 25.0:  # type: ignore[operator]
         storage_status = "modest_10_25gib"
     else:
         storage_status = "headroom_25gib_plus"
 
-    if ram_gib is None or ram_gib <= 0:
+    if not _valid_finite(ram_gib, allow_zero=False):
         return Recommendation(
             tier="unavailable",
             suggested_range="unavailable (physical memory unknown)",

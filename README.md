@@ -3,7 +3,7 @@
 Read-only, local-first CLI for checking macOS hardware readiness and local Ollama loopback status.
 
 - **Python 3.10+ standard library only** (zero runtime dependencies).
-- **Loopback-only:** connects strictly to `http://127.0.0.1:11434` (or explicit `localhost` / `::1` HTTP loopback origins) with HTTP proxies disabled, redirects blocked, a bounded timeout (default `3.0s`, max `15.0s`), and a `1 MiB` response cap.
+- **Loopback-only:** connects strictly to numeric `http://127.0.0.1:11434` (or explicit `[::1]`; literal `localhost` is normalized to `127.0.0.1` to prevent DNS/`/etc/hosts` redirection) with HTTP proxies disabled, redirects blocked, a bounded timeout (default `3.0s`, max `15.0s`), and a `1 MiB` response cap.
 - **Safe & read-only:** no paid APIs, telemetry, model downloads, deletions, or settings changes.
 - **Target:** macOS 14+ (Apple Silicon and Intel); also runs on Linux for fixture tests and development.
 

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import math
+import re
 import sys
 from typing import Sequence
 
@@ -23,6 +25,40 @@ from .ollama import (
 from .recommend import compute_recommendation
 
 SCHEMA_VERSION = "1"
+_SAFE_OS_NAMES = frozenset({"macOS", "Linux", "Windows", "unknown"})
+_SAFE_ARCHS = frozenset({"arm64", "x86_64", "i386", "aarch64"})
+_SAFE_OS_VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){0,2}$")
+_SAFE_OLLAMA_VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){0,3}(?:-[A-Za-z0-9._-]+)?$")
+_SAFE_STATUSES = frozenset(
+    {
+        "ok",
+        "stopped",
+        "timeout",
+        "redirect_blocked",
+        "non_loopback_url",
+        "http_error",
+        "malformed_response",
+        "oversized_response",
+        "invalid_timeout",
+        "unavailable",
+    }
+)
+
+
+def _safe_enum(value: object, allowed: frozenset[str], fallback: str = "unavailable") -> str:
+    return value if isinstance(value, str) and value in allowed else fallback
+
+
+def _safe_regex(value: object, pattern: re.Pattern[str]) -> str:
+    return value if isinstance(value, str) and pattern.match(value) else "unavailable"
+
+
+def _safe_finite_number(value: object, decimals: int = 1) -> str:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return "unavailable"
+    if not math.isfinite(value) or value < 0:
+        return "unavailable"
+    return f"{value:.{decimals}f}"
 
 
 def _fmt_gib(value_bytes: int | None) -> str:
@@ -54,7 +90,7 @@ def _validate_conn_args(base_url: str, timeout: float) -> str | None:
         validate_loopback_base_url(base_url)
     except OllamaClientError as exc:
         return exc.detail
-    if not (0.1 <= timeout <= 15.0):
+    if not math.isfinite(timeout) or not (0.1 <= timeout <= 15.0):
         return "Timeout must be between 0.1 and 15.0 seconds."
     return None
 
@@ -65,19 +101,43 @@ def render_share_report(
     inventory: InventoryResult,
     running: RunningResult,
 ) -> str:
+    os_name = _safe_enum(hw.os_name, _SAFE_OS_NAMES, "unknown")
+    os_ver = _safe_regex(hw.os_version, _SAFE_OS_VERSION_RE)
+    arch = _safe_enum(hw.architecture, _SAFE_ARCHS)
+    ram_gib = _safe_finite_number(hw.physical_memory_gib, 1)
+    storage_gib = _safe_finite_number(hw.storage_available_gib, 1)
+    safe_server_status = _safe_enum(server.status, _SAFE_STATUSES)
+    safe_server_ver = _safe_regex(server.version, _SAFE_OLLAMA_VERSION_RE)
+
     rec = compute_recommendation(hw.physical_memory_gib, hw.storage_available_gib)
     if inventory.status == "ok":
         inv_count = str(len(inventory.models))
-        known_sizes = [m.size_bytes for m in inventory.models if m.size_bytes is not None]
-        inv_total = f"{sum(known_sizes) / (1024 ** 3):.2f}" if len(known_sizes) == len(inventory.models) else "unavailable"
+        known_sizes = [
+            m.size_bytes
+            for m in inventory.models
+            if isinstance(m.size_bytes, int) and not isinstance(m.size_bytes, bool) and m.size_bytes >= 0
+        ]
+        inv_total = (
+            _safe_finite_number(sum(known_sizes) / (1024 ** 3), 2)
+            if len(known_sizes) == len(inventory.models)
+            else "unavailable"
+        )
     else:
         inv_count = "unavailable"
         inv_total = "unavailable"
 
     if running.status == "ok":
         run_count = str(len(running.models))
-        known_vram = [m.size_vram_bytes for m in running.models if m.size_vram_bytes is not None]
-        run_vram = f"{sum(known_vram) / (1024 ** 3):.2f}" if len(known_vram) == len(running.models) else "unavailable"
+        known_vram = [
+            m.size_vram_bytes
+            for m in running.models
+            if isinstance(m.size_vram_bytes, int) and not isinstance(m.size_vram_bytes, bool) and m.size_vram_bytes >= 0
+        ]
+        run_vram = (
+            _safe_finite_number(sum(known_vram) / (1024 ** 3), 2)
+            if len(known_vram) == len(running.models)
+            else "unavailable"
+        )
     else:
         run_count = "unavailable"
         run_vram = "unavailable"
@@ -86,14 +146,14 @@ def render_share_report(
         f"schema_version: {SCHEMA_VERSION}",
         "tool: local-ai-manager",
         "mode: share",
-        f"os_name: {hw.os_name}",
-        f"os_version: {_fmt_opt(hw.os_version)}",
-        f"architecture: {_fmt_opt(hw.architecture)}",
-        f"physical_memory_gib: {_fmt_opt(hw.physical_memory_gib)}",
-        f"storage_available_gib: {_fmt_opt(hw.storage_available_gib)}",
-        f"ollama_binary_present: {'yes' if hw.ollama_binary_present else 'no'}",
-        f"ollama_server_status: {server.status}",
-        f"ollama_version: {_fmt_opt(server.version)}",
+        f"os_name: {os_name}",
+        f"os_version: {os_ver}",
+        f"architecture: {arch}",
+        f"physical_memory_gib: {ram_gib}",
+        f"storage_available_gib: {storage_gib}",
+        f"ollama_binary_present: {'yes' if hw.ollama_binary_present is True else 'no'}",
+        f"ollama_server_status: {safe_server_status}",
+        f"ollama_version: {safe_server_ver}",
         f"installed_model_count: {inv_count}",
         f"installed_models_total_gib: {inv_total}",
         f"running_model_count: {run_count}",
@@ -140,6 +200,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "recommend":
+        if args.ram_gib is not None and (not math.isfinite(args.ram_gib) or args.ram_gib <= 0):
+            sys.stderr.write("error: --ram-gib must be a finite positive number.\n")
+            return 2
+        if args.storage_gib is not None and (not math.isfinite(args.storage_gib) or args.storage_gib < 0):
+            sys.stderr.write("error: --storage-gib must be a finite non-negative number.\n")
+            return 2
         hw = collect_hardware()
         ram = args.ram_gib if args.ram_gib is not None else hw.physical_memory_gib
         free = args.storage_gib if args.storage_gib is not None else hw.storage_available_gib
