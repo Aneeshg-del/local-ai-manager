@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import platform
 import re
+import selectors
 import shutil
 import subprocess
+import time
 
 _VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){0,2}$")
 _SAFE_ARCHS = frozenset({"arm64", "x86_64", "i386", "aarch64"})
@@ -48,7 +51,7 @@ class HardwareInfo:
 
 
 def _run_read_only(cmd: list[str], timeout: float = 3.0, max_bytes: int = 4096) -> str | None:
-    """Run a fixed read-only native command with bounded timeout and stdout capture."""
+    """Run a fixed read-only native command with a wall-clock timeout and stdout cap."""
     try:
         proc = subprocess.Popen(
             cmd,
@@ -57,27 +60,48 @@ def _run_read_only(cmd: list[str], timeout: float = 3.0, max_bytes: int = 4096) 
         )
     except OSError:
         return None
+    assert proc.stdout is not None
+    deadline = time.monotonic() + timeout
+    chunks = bytearray()
+    selector = selectors.DefaultSelector()
+    overflow = False
+    timed_out = False
     try:
-        out = proc.stdout.read(max_bytes + 1) if proc.stdout is not None else b""
-        if len(out) > max_bytes:
+        selector.register(proc.stdout, selectors.EVENT_READ)
+        fd = proc.stdout.fileno()
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            events = selector.select(remaining)
+            if not events:
+                timed_out = True
+                break
+            data = os.read(fd, min(4096, max_bytes + 1 - len(chunks)))
+            if not data:
+                break
+            chunks.extend(data)
+            if len(chunks) > max_bytes:
+                overflow = True
+                break
+        if timed_out or overflow:
             proc.kill()
             proc.wait()
             return None
-        proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
-        return None
-    except OSError:
+        remaining = max(0.0, deadline - time.monotonic())
+        proc.wait(timeout=remaining)
+    except (OSError, subprocess.TimeoutExpired):
         proc.kill()
         proc.wait()
         return None
     finally:
-        if proc.stdout is not None:
-            proc.stdout.close()
-    if proc.returncode != 0 or len(out) > max_bytes:
+        selector.close()
+        proc.stdout.close()
+    if proc.returncode != 0:
         return None
-    lines = out.decode("utf-8", errors="ignore").strip().splitlines()
+    lines = chunks.decode("utf-8", errors="ignore").strip().splitlines()
     return lines[0].strip() if lines else None
 
 
@@ -92,7 +116,7 @@ def detect_ollama_binary() -> bool:
 
 
 def _sanitize_version(raw: str | None) -> str | None:
-    if raw and _VERSION_RE.match(raw):
+    if raw and _VERSION_RE.fullmatch(raw):
         return raw
     return None
 

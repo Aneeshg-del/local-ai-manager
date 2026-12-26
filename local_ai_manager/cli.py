@@ -50,7 +50,7 @@ def _safe_enum(value: object, allowed: frozenset[str], fallback: str = "unavaila
 
 
 def _safe_regex(value: object, pattern: re.Pattern[str]) -> str:
-    return value if isinstance(value, str) and pattern.match(value) else "unavailable"
+    return value if isinstance(value, str) and pattern.fullmatch(value) else "unavailable"
 
 
 def _safe_finite_number(value: object, decimals: int = 1) -> str:

@@ -164,7 +164,7 @@ def parse_version_payload(payload: Any) -> ServerStatus:
     if not isinstance(payload, dict):
         return ServerStatus(status="malformed_response")
     raw_ver = payload.get("version")
-    version = raw_ver if isinstance(raw_ver, str) and _SAFE_VERSION_RE.match(raw_ver) else None
+    version = raw_ver if isinstance(raw_ver, str) and _SAFE_VERSION_RE.fullmatch(raw_ver) else None
     return ServerStatus(status="ok", version=version)
 
 

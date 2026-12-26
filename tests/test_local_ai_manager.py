@@ -175,6 +175,8 @@ class ParserAndRecommendTests(unittest.TestCase):
     def test_malformed_payloads_fail_safely(self) -> None:
         self.assertEqual(parse_version_payload([]).status, "malformed_response")
         self.assertEqual(parse_version_payload({"version": "SECRET_TEXT"}).version, None)
+        self.assertEqual(parse_version_payload({"version": "0.5.7\n"}).version, None)
+        self.assertEqual(parse_version_payload({"version": "0.5.7\nINJECTED"}).version, None)
         self.assertEqual(parse_tags_payload({"models": "bad"}).status, "malformed_response")
         self.assertEqual(parse_tags_payload({"models": [{}]}).status, "malformed_response")
         self.assertEqual(parse_ps_payload({"models": [{"name": 123}]}).status, "malformed_response")
@@ -316,11 +318,36 @@ class LoopbackClientAndCLITests(unittest.TestCase):
         for token in ("nan", "inf"):
             self.assertNotIn(f": {token}", out.lower())
 
+    def test_share_report_rejects_trailing_newline_versions(self) -> None:
+        for bad_os, bad_ollama in (
+            ("15.2\n", "0.5.7\n"),
+            ("15.2\nINJECTED", "0.5.7\nINJECTED"),
+        ):
+            hw = HardwareInfo("macOS", bad_os, "arm64", None, None, None, False)
+            srv = ServerStatus(status="ok", version=bad_ollama)
+            out = render_share_report(hw, srv, InventoryResult(status="ok"), RunningResult(status="ok"))
+            self.assertIn("os_version: unavailable\n", out)
+            self.assertIn("ollama_version: unavailable\n", out)
+            self.assertNotIn("INJECTED", out)
+            self.assertNotIn("15.2\n", out)
+            self.assertNotIn("0.5.7\n", out)
+
     def test_run_read_only_caps_stdout(self) -> None:
         result = _run_read_only([sys.executable, "-c", "print('A' * 100)"], timeout=2.0, max_bytes=32)
         self.assertIsNone(result)
         ok_res = _run_read_only([sys.executable, "-c", "print('15.2.1')"], timeout=2.0, max_bytes=32)
         self.assertEqual(ok_res, "15.2.1")
+
+    def test_run_read_only_enforces_wall_clock_timeout_and_reaps(self) -> None:
+        start = time.monotonic()
+        result = _run_read_only(
+            [sys.executable, "-c", "import sys, time; print('15.2.1', flush=True); time.sleep(5.0)"],
+            timeout=0.3,
+            max_bytes=32,
+        )
+        elapsed = time.monotonic() - start
+        self.assertIsNone(result)
+        self.assertLess(elapsed, 1.5)
 
     def test_doctor_with_unavailable_hw_still_succeeds(self) -> None:
         hw = HardwareInfo("macOS", None, None, None, None, None, False)
