@@ -17,6 +17,7 @@ MAX_TIMEOUT_SECONDS = 15.0
 MAX_RESPONSE_BYTES = 1_048_576  # 1 MiB cap protects low-RAM Macs.
 
 _ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_SAFE_RUNNER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}")
 _SAFE_VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){0,3}(?:-[A-Za-z0-9._-]+)?$")
 
 
@@ -47,6 +48,7 @@ class RunningModel:
     name: str
     size_bytes: int | None
     size_vram_bytes: int | None
+    runner: str | None = None
 
 
 @dataclass(frozen=True)
@@ -194,6 +196,11 @@ def parse_tags_payload(payload: Any) -> InventoryResult:
     return InventoryResult(status="ok", models=tuple(parsed))
 
 
+def _parse_runner(value: Any) -> str | None:
+    """Accept bounded runner identifiers only; never echo arbitrary server text."""
+    return value if isinstance(value, str) and _SAFE_RUNNER_RE.fullmatch(value) else None
+
+
 def parse_ps_payload(payload: Any) -> RunningResult:
     if not isinstance(payload, dict):
         return RunningResult(status="malformed_response")
@@ -212,6 +219,7 @@ def parse_ps_payload(payload: Any) -> RunningResult:
                 name=name,
                 size_bytes=_clean_uint(item.get("size")),
                 size_vram_bytes=_clean_uint(item.get("size_vram")),
+                runner=_parse_runner(item.get("runner")),
             )
         )
     parsed.sort(key=lambda entry: entry.name.casefold())

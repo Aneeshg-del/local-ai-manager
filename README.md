@@ -23,13 +23,14 @@ python3 -m local_ai_manager report --share
 |---|---|
 | `doctor [--base-url URL] [--timeout SEC]` | Inspect OS, architecture, physical RAM, available storage, Ollama binary presence, and local loopback server status. |
 | `models [--base-url URL] [--timeout SEC]` | List installed model inventory and reported storage sizes from `GET /api/tags`. |
-| `running [--base-url URL] [--timeout SEC]` | List currently loaded models and VRAM usage from `GET /api/ps`. |
+| `running [--base-url URL] [--timeout SEC]` | List currently loaded models, reported VRAM usage and optional runner identifier from `GET /api/ps`. |
 | `recommend [--ram-gib N] [--storage-gib N]` | Show conservative hardware-based model suitability tiers (estimates only — never guarantees compatibility or speed). |
 | `report [--share] [--base-url URL] [--timeout SEC]` | Print a diagnostic report to stdout. With `--share`, emits strictly allowlisted fields and omits model names, hostnames, usernames, paths, URLs, and raw errors. |
 
 ## Privacy & limitations
 
-- `report --share` emits allowlisted counts/statuses/numeric fields only. There is no automatic redaction guarantee for externally appended text.
+- `running` displays the runner reported by Ollama when available (e.g. `mlx`); older servers and malformed identifiers show `unavailable`. This is server-reported metadata, not independent proof of GPU or CPU execution.
+- `report --share` emits allowlisted counts/statuses/numeric fields only and omits runner identifiers. There is no automatic redaction guarantee for externally appended text.
 - Recommendations are conservative memory-budget estimates only; actual fit and inference speed depend on quantization, context length, macOS overhead, and concurrent apps.
 - Only read-only `GET` routes (`/api/version`, `/api/tags`, `/api/ps`) are ever called.
 - No automatic downloads, pulls, deletions, or daemon management.
