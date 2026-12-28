@@ -3,7 +3,8 @@
     {
       "name": "example-small:q4",
       "size": 2147483648,
-      "size_vram": 1932735283
+      "size_vram": 1932735283,
+      "runner": "mlx"
     }
   ]
 }

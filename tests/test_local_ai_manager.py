@@ -171,6 +171,22 @@ class ParserAndRecommendTests(unittest.TestCase):
         run = parse_ps_payload(json.loads((FIXTURES / "ollama_ps.json").read_text(encoding="utf-8")))
         self.assertEqual(run.status, "ok")
         self.assertEqual(run.models[0].name, "example-small:q4")
+        self.assertEqual(run.models[0].runner, "mlx")
+
+    def test_runner_optional_and_bounded(self) -> None:
+        for raw, expected in (
+            ("mlx", "mlx"), ("future-runner_2.0", "future-runner_2.0"),
+            (None, None), (123, None), (True, None), ("", None),
+            ("mlx\nINJECTED", None), ("mlx\n", None),
+            ("/private/path", None), ("https://example.invalid", None),
+            ("a" * 41, None), ("\x1b[31m", None), ("m\u202elx", None),
+        ):
+            with self.subTest(raw=raw):
+                result = parse_ps_payload({"models": [{"name": "synthetic", "runner": raw}]})
+                self.assertEqual(result.status, "ok")
+                self.assertEqual(result.models[0].runner, expected)
+        old = parse_ps_payload({"models": [{"name": "synthetic"}]})
+        self.assertIsNone(old.models[0].runner)
 
     def test_malformed_payloads_fail_safely(self) -> None:
         self.assertEqual(parse_version_payload([]).status, "malformed_response")
@@ -220,7 +236,7 @@ class LoopbackClientAndCLITests(unittest.TestCase):
 
             code_r, out_r, err_r = _invoke("running", "--base-url", srv.url)
             self.assertEqual(code_r, 0, err_r)
-            self.assertIn("example-small:q4: size=2.00 GiB, vram=1.80 GiB", out_r)
+            self.assertIn("example-small:q4: size=2.00 GiB, vram=1.80 GiB, runner=mlx", out_r)
 
             code_rep, out_rep, err_rep = _invoke("report", "--share", "--base-url", srv.url)
             self.assertEqual(code_rep, 0, err_rep)
@@ -229,6 +245,17 @@ class LoopbackClientAndCLITests(unittest.TestCase):
             self.assertIn("ollama_version: 0.5.7", out_rep)
             # Share mode omits model names for privacy.
             self.assertNotIn("example-small:q4", out_rep)
+            self.assertNotIn("runner", out_rep)
+            self.assertNotIn("mlx", out_rep)
+
+    def test_running_cli_missing_runner(self) -> None:
+        for raw in ({}, {"runner": "bad\nINJECTED"}):
+            payload = {"models": [{"name": "synthetic", **raw}]}
+            with patch("local_ai_manager.cli.fetch_running", return_value=parse_ps_payload(payload)):
+                code, out, err = _invoke("running")
+                self.assertEqual(code, 0, err)
+                self.assertIn("runner=unavailable", out)
+                self.assertNotIn("INJECTED", out)
 
     def test_blocks_redirects(self) -> None:
         with _LoopbackServer(_RedirectHandler) as srv:
@@ -262,7 +289,7 @@ class LoopbackClientAndCLITests(unittest.TestCase):
             ollama_binary_present=False,
         )
         inv = InventoryResult(status="ok", models=(ModelEntry(name="PRIVATE_MODEL_SECRET", size_bytes=123),))
-        run = RunningResult(status="ok", models=(RunningModel(name="PRIVATE_RUN_SECRET", size_bytes=123, size_vram_bytes=100),))
+        run = RunningResult(status="ok", models=(RunningModel(name="PRIVATE_RUN_SECRET", size_bytes=123, size_vram_bytes=100, runner="PRIVATE_RUNNER_SECRET"),))
         out = render_share_report(hw, ServerStatus(status="ok", version="0.5.7"), inv, run)
         self.assertIn("os_version: unavailable", out)
         self.assertIn("physical_memory_gib: unavailable", out)
@@ -270,6 +297,8 @@ class LoopbackClientAndCLITests(unittest.TestCase):
         self.assertIn("installed_model_count: 1", out)
         self.assertNotIn("PRIVATE_MODEL_SECRET", out)
         self.assertNotIn("PRIVATE_RUN_SECRET", out)
+        self.assertNotIn("PRIVATE_RUNNER_SECRET", out)
+        self.assertNotIn("runner", out)
 
     def test_recommend_cli_synthetic_override(self) -> None:
         code, out, err = _invoke("recommend", "--ram-gib", "8", "--storage-gib", "6")

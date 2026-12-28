@@ -181,7 +181,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_mod = sub.add_parser("models", help="List installed Ollama models and storage sizes.")
     _add_ollama_args(p_mod)
 
-    p_run = sub.add_parser("running", help="List currently loaded Ollama models.")
+    p_run = sub.add_parser("running", help="List currently loaded Ollama models and reported runners.")
     _add_ollama_args(p_run)
 
     p_rec = sub.add_parser("recommend", help="Show conservative hardware-based suitability estimates.")
@@ -284,7 +284,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         lines = [f"Running models ({len(run.models)}):"]
         for m in run.models:
-            lines.append(f"  - {m.name}: size={_fmt_gib(m.size_bytes)}, vram={_fmt_gib(m.size_vram_bytes)}")
+            lines.append(f"  - {m.name}: size={_fmt_gib(m.size_bytes)}, vram={_fmt_gib(m.size_vram_bytes)}, runner={_fmt_opt(m.runner)}")
         sys.stdout.write("\n".join(lines) + "\n")
         return 0
 
