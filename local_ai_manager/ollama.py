@@ -17,6 +17,8 @@ MAX_TIMEOUT_SECONDS = 15.0
 MAX_RESPONSE_BYTES = 1_048_576  # 1 MiB cap protects low-RAM Macs.
 
 _ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_LOOPBACK_AUTHORITY_RE = re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?", re.ASCII | re.IGNORECASE)
+_MAX_BYTE_COUNT = 2**64 - 1
 _SAFE_RUNNER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}")
 _SAFE_VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){0,3}(?:-[A-Za-z0-9._-]+)?$")
 
@@ -73,14 +75,17 @@ def validate_loopback_base_url(base_url: str) -> str:
     """Validate that base_url points strictly to a local loopback HTTP origin."""
     if not isinstance(base_url, str) or not base_url.strip():
         raise OllamaClientError("non_loopback_url", "Base URL must not be empty.")
-    if any(ch.isspace() for ch in base_url):
-        raise OllamaClientError("non_loopback_url", "Base URL must not contain whitespace.")
-    parsed = urlsplit(base_url)
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in base_url):
+        raise OllamaClientError("non_loopback_url", "Base URL must not contain whitespace or control characters.")
+    try:
+        parsed = urlsplit(base_url)
+    except ValueError as exc:
+        raise OllamaClientError("non_loopback_url", "Malformed loopback base URL.") from exc
     if parsed.scheme != "http":
         raise OllamaClientError("non_loopback_url", "Only http:// loopback URLs are allowed.")
     if parsed.username is not None or parsed.password is not None:
         raise OllamaClientError("non_loopback_url", "Credentials in base URL are not allowed.")
-    if parsed.query or parsed.fragment:
+    if "?" in base_url or "#" in base_url:
         raise OllamaClientError("non_loopback_url", "Query strings and fragments are not allowed.")
     if parsed.path not in ("", "/"):
         raise OllamaClientError("non_loopback_url", "Base URL must not include a path.")
@@ -90,6 +95,8 @@ def validate_loopback_base_url(base_url: str) -> str:
             "non_loopback_url",
             "Only loopback hosts (127.0.0.1, localhost, ::1) are allowed.",
         )
+    if not _LOOPBACK_AUTHORITY_RE.fullmatch(parsed.netloc):
+        raise OllamaClientError("non_loopback_url", "Malformed loopback authority.")
     try:
         port = parsed.port
     except ValueError as exc:
@@ -120,7 +127,7 @@ def _clean_text(value: Any, max_len: int = 120) -> str | None:
 def _clean_uint(value: Any) -> int | None:
     if isinstance(value, bool):
         return None
-    if isinstance(value, int) and value >= 0:
+    if isinstance(value, int) and 0 <= value <= _MAX_BYTE_COUNT:
         return value
     return None
 
@@ -158,7 +165,7 @@ def _get_json(base_url: str, route: str, timeout: float) -> Any:
         raise OllamaClientError("oversized_response", "Response exceeded 1 MiB safety limit.")
     try:
         return json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise OllamaClientError("malformed_response", "Ollama returned invalid JSON.") from exc
 
 
