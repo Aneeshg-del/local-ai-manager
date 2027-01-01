@@ -9,6 +9,22 @@ Read-only, local-first CLI for checking macOS hardware readiness and local Ollam
 
 ## Quickstart
 
+You need Git and Python 3.10 or newer. No Python packages, virtual environment, model download, or Ollama installation is required to try the recommendation command.
+
+```sh
+git clone https://github.com/Aneeshg-del/local-ai-manager.git
+cd local-ai-manager
+python3 --version
+python3 -m local_ai_manager --help
+python3 -m local_ai_manager recommend --ram-gib 8 --storage-gib 40
+```
+
+The final command uses hypothetical hardware values (8 GiB RAM, 40 GiB free storage). It reports `constrained_8gb` and `headroom_25gib_plus`, not a benchmark or a guarantee that a model will run. Omit the overrides to use detected hardware.
+
+### Inspect your Mac and existing Ollama installation
+
+Run the following from the cloned repository:
+
 ```sh
 python3 -m local_ai_manager doctor
 python3 -m local_ai_manager models
@@ -16,6 +32,8 @@ python3 -m local_ai_manager running
 python3 -m local_ai_manager recommend
 python3 -m local_ai_manager report --share
 ```
+
+If Ollama is not running, `doctor` still reports available hardware information; `models` and `running` report that inventory is unavailable (exit 1). The tool never starts the daemon automatically. Review `report --share` output before pasting it into a public issue.
 
 ## Commands
 
