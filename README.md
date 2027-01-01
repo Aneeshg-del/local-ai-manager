@@ -32,6 +32,7 @@ python3 -m local_ai_manager report --share
 - `running` displays the runner reported by Ollama when available (e.g. `mlx`); older servers and malformed identifiers show `unavailable`. This is server-reported metadata, not independent proof of GPU or CPU execution.
 - `report --share` emits allowlisted counts/statuses/numeric fields only and omits runner identifiers. There is no automatic redaction guarantee for externally appended text.
 - Recommendations are conservative memory-budget estimates only; actual fit and inference speed depend on quantization, context length, macOS overhead, and concurrent apps.
+- Malformed loopback URLs are rejected with a usage error; invalid JSON and decoder-limit errors are reported as malformed responses. Model byte counts outside the unsigned 64-bit range are shown as unavailable.
 - Only read-only `GET` routes (`/api/version`, `/api/tags`, `/api/ps`) are ever called.
 - No automatic downloads, pulls, deletions, or daemon management.
 

@@ -153,6 +153,28 @@ class LoopbackValidationTests(unittest.TestCase):
             with self.assertRaises(OllamaClientError, msg=bad):
                 validate_loopback_base_url(bad)
 
+    def test_malformed_authorities_return_safe_errors_without_network(self) -> None:
+        for bad in (
+            "http://[::1",
+            "http://[bad]:11434",
+            "http://127.0.0.1：11434",
+            "http://[::1]suffix:11434",
+            "http://127.0.0.1:",
+            "\x00http://127.0.0.1:11434",
+            "http://127.0.0.1:11434?",
+        ):
+            with self.subTest(url=repr(bad)), patch("local_ai_manager.ollama.build_opener") as opener:
+                with self.assertRaises(OllamaClientError) as caught:
+                    validate_loopback_base_url(bad)
+                self.assertEqual(caught.exception.status, "non_loopback_url")
+                for command in ("doctor", "models", "running", "report"):
+                    code, out, err = _invoke(command, "--base-url", bad)
+                    self.assertEqual(code, 2)
+                    self.assertEqual(out, "")
+                    self.assertTrue(err.startswith("error: "))
+                self.assertEqual(fetch_status(bad).status, "non_loopback_url")
+                opener.assert_not_called()
+
     def test_cli_rejects_non_loopback_with_exit_2(self) -> None:
         code, _, err = _invoke("doctor", "--base-url", "https://example.invalid")
         self.assertEqual(code, 2)
@@ -196,6 +218,22 @@ class ParserAndRecommendTests(unittest.TestCase):
         self.assertEqual(parse_tags_payload({"models": "bad"}).status, "malformed_response")
         self.assertEqual(parse_tags_payload({"models": [{}]}).status, "malformed_response")
         self.assertEqual(parse_ps_payload({"models": [{"name": 123}]}).status, "malformed_response")
+
+    def test_out_of_range_byte_counts_are_unavailable(self) -> None:
+        for size in (2**64, 10**400, -1, True, "1024"):
+            with self.subTest(size=size):
+                payload = {"models": [{"name": "synthetic", "size": size, "size_vram": size}]}
+                inv = parse_tags_payload(payload)
+                run = parse_ps_payload(payload)
+                self.assertIsNone(inv.models[0].size_bytes)
+                self.assertIsNone(run.models[0].size_bytes)
+                self.assertIsNone(run.models[0].size_vram_bytes)
+                with patch("local_ai_manager.cli.fetch_models", return_value=inv):
+                    code, out, err = _invoke("models")
+                    self.assertEqual(code, 0, err)
+                    self.assertIn("unavailable", out)
+        valid = parse_tags_payload({"models": [{"name": "synthetic", "size": 2**64 - 1}]})
+        self.assertEqual(valid.models[0].size_bytes, 2**64 - 1)
 
     def test_recommendations_are_conservative(self) -> None:
         r8 = compute_recommendation(8.0, 40.0)
@@ -256,6 +294,17 @@ class LoopbackClientAndCLITests(unittest.TestCase):
                 self.assertEqual(code, 0, err)
                 self.assertIn("runner=unavailable", out)
                 self.assertNotIn("INJECTED", out)
+
+    def test_json_decoder_limits_return_malformed_response(self) -> None:
+        class DecoderLimitHandler(_FixtureHandler):
+            def do_GET(self) -> None:
+                body = b"9" * 5000 if self.path == "/api/version" else b"[" * 20000 + b"]" * 20000
+                self._send(200, body)
+
+        with _LoopbackServer(DecoderLimitHandler) as srv:
+            self.assertEqual(fetch_status(srv.url).status, "malformed_response")
+            self.assertEqual(fetch_models(srv.url).status, "malformed_response")
+            self.assertEqual(fetch_running(srv.url).status, "malformed_response")
 
     def test_blocks_redirects(self) -> None:
         with _LoopbackServer(_RedirectHandler) as srv:
